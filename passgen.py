@@ -11,9 +11,12 @@ Usage:
 
 import argparse
 import math
+import os
 import secrets
 import string
 import sys
+
+from wordlist import WORDS
 
 # --- Character sets ---
 CHARSETS = {
@@ -47,23 +50,30 @@ def calc_entropy(length, charset_size):
 
 
 def entropy_rating(bits):
-    """Rate entropy strength."""
+    """Return (label, color) for an entropy value in bits."""
     if bits >= 128:
-        return f"{C.GREEN}Excellent{C.NC}", "128+ bits"
+        return "Excellent", C.GREEN
     elif bits >= 80:
-        return f"{C.GREEN}Strong{C.NC}", "80+ bits"
+        return "Strong", C.GREEN
     elif bits >= 60:
-        return f"{C.YELLOW}Good{C.NC}", "60+ bits"
+        return "Good", C.YELLOW
     elif bits >= 40:
-        return f"{C.YELLOW}Fair{C.NC}", "40+ bits"
+        return "Fair", C.YELLOW
     else:
-        return f"{C.RED}Weak{C.NC}", "<40 bits"
+        return "Weak", C.RED
 
 
 def generate_password(length=20, use_upper=True, use_digits=True,
                       use_symbols=True, exclude_ambiguous=False,
                       use_extended=False, min_each=1):
-    """Generate a cryptographically secure password."""
+    """Generate a cryptographically secure password.
+
+    Every character is drawn with secrets.choice(). When character classes
+    are required, candidates that miss a class are rejected and redrawn, so
+    the result is uniform over all valid passwords.
+    """
+    if length < 1:
+        raise ValueError("length must be at least 1")
     charset = CHARSETS["lower"]
     required = []
 
@@ -92,6 +102,13 @@ def generate_password(length=20, use_upper=True, use_digits=True,
             unique_charset += ch
     charset = unique_charset
 
+    min_length = sum(minimum for _, minimum in required)
+    if length < min_length:
+        raise ValueError(
+            f"length {length} is too short: at least {min_length} characters "
+            f"are needed to include every selected character class"
+        )
+
     # Generate with guaranteed character class representation
     while True:
         password = "".join(secrets.choice(charset) for _ in range(length))
@@ -111,98 +128,50 @@ def generate_password(length=20, use_upper=True, use_digits=True,
             return password, len(charset)
 
 
-def generate_passphrase(words=5, separator="-", capitalize=False):
-    """Generate a passphrase from common words."""
-    # EFF-style word list (subset for portability - no external deps)
-    wordlist = [
-        "abandon", "ability", "absent", "absorb", "abstract", "absurd",
-        "abuse", "access", "acid", "across", "adapt", "adjust", "admit",
-        "adult", "advance", "advice", "afford", "agenda", "agree", "ahead",
-        "airport", "aisle", "alarm", "album", "alert", "alien", "alpha",
-        "already", "alter", "always", "amateur", "anchor", "ancient",
-        "anger", "angle", "animal", "annual", "answer", "antenna", "apart",
-        "apple", "arctic", "arena", "army", "arrow", "artist", "asthma",
-        "atom", "auction", "audit", "august", "average", "avocado", "avoid",
-        "awake", "awful", "axis", "bacon", "badge", "balance", "bamboo",
-        "banana", "banner", "barrel", "basket", "battery", "beach", "beauty",
-        "become", "begin", "believe", "bench", "benefit", "betray", "beyond",
-        "bicycle", "bitter", "blanket", "blast", "blaze", "bleak", "bless",
-        "blind", "blood", "blossom", "blue", "board", "bolt", "bonus",
-        "border", "bounce", "brain", "brand", "brave", "bread", "bridge",
-        "broken", "bronze", "brush", "bucket", "budget", "bundle", "burden",
-        "butter", "cabin", "cable", "cage", "camera", "camp", "canal",
-        "cancel", "canvas", "canyon", "capital", "carbon", "carpet", "carry",
-        "casino", "castle", "catch", "cattle", "cause", "celery", "cement",
-        "census", "cereal", "certain", "chair", "chalk", "chapter", "charge",
-        "chase", "cherry", "chicken", "chief", "choice", "chunk", "cinnamon",
-        "circle", "citizen", "claim", "clap", "clay", "click", "client",
-        "climb", "clinic", "clock", "close", "cloud", "clown", "cluster",
-        "coach", "coconut", "collect", "column", "comfort", "comic",
-        "common", "company", "concert", "connect", "consider", "control",
-        "convince", "copper", "coral", "corner", "cosmic", "cotton", "couch",
-        "country", "couple", "course", "cousin", "cover", "crack", "cradle",
-        "craft", "crane", "crash", "crater", "crawl", "crazy", "credit",
-        "cricket", "crime", "crimson", "crisis", "critic", "crop", "cross",
-        "crucial", "cruel", "cruise", "crystal", "culture", "curtain",
-        "custom", "cycle", "daddy", "damage", "dance", "danger", "daring",
-        "dash", "daughter", "dawn", "debate", "decade", "december", "decide",
-        "decline", "default", "defense", "define", "delay", "deliver",
-        "demand", "denial", "dentist", "deposit", "depth", "deputy",
-        "derive", "desert", "design", "detect", "device", "diamond",
-        "diesel", "differ", "digital", "dignity", "dinner", "direct",
-        "disease", "dismiss", "display", "divorce", "dizzy", "doctor",
-        "dolphin", "domain", "donkey", "donor", "double", "dragon", "drama",
-        "drastic", "dream", "drift", "drink", "drought", "drum", "duality",
-        "duck", "dumb", "dune", "during", "dust", "dwarf", "dynamic",
-        "eager", "eagle", "early", "earth", "easily", "echo", "ecology",
-        "economy", "edge", "editor", "educate", "effort", "eight", "either",
-        "elbow", "elder", "electric", "elegant", "element", "elephant",
-        "elite", "embrace", "emerge", "emotion", "employ", "empty",
-        "enable", "endure", "energy", "engine", "enjoy", "enough", "entire",
-        "entry", "envelope", "episode", "equal", "erosion", "error",
-        "escape", "essay", "eternal", "evoke", "evolve", "exact", "example",
-        "excess", "exchange", "excite", "exclude", "execute", "exhaust",
-        "exhibit", "exile", "expand", "expect", "expire", "explain",
-        "expose", "extend", "extra", "eyebrow", "fabric", "faculty",
-        "faint", "faith", "false", "famous", "fancy", "fantasy", "fashion",
-        "father", "fatigue", "fault", "favorite", "feature", "february",
-        "federal", "fence", "festival", "fetch", "fever", "fiber", "fiction",
-        "field", "figure", "filter", "final", "finger", "finish", "fiscal",
-        "fitness", "flag", "flame", "flavor", "flight", "flock", "floor",
-        "flower", "fluid", "flush", "focus", "follow", "force", "forest",
-        "forget", "fortune", "fossil", "foster", "found", "fragile",
-        "frame", "frequent", "fresh", "friend", "fringe", "frozen", "fruit",
-        "furnace", "fury", "future", "gadget", "galaxy", "gallery",
-        "garden", "garlic", "garment", "gather", "gauge", "genius", "gentle",
-        "gesture", "giant", "ginger", "giraffe", "glance", "glimpse",
-        "globe", "glory", "glove", "goddess", "golden", "gospel", "gossip",
-        "govern", "grace", "grain", "grant", "gravity", "grid", "grief",
-        "grocery", "group", "guard", "guitar", "habit", "hammer", "hamster",
-        "harbor", "harvest", "hawk", "hazard", "health", "height", "helmet",
-        "hidden", "highway", "hockey", "holiday", "hollow", "honey",
-        "horror", "hospital", "hotel", "humble", "humor", "hundred",
-        "hungry", "hunter", "hurdle", "hybrid", "ice", "identify", "ignore",
-        "image", "immune", "impact", "impose", "improve", "impulse",
-        "include", "income", "index", "infant", "inflict", "inform",
-        "initial", "inject", "inmate", "inner", "input", "inquiry",
-        "insane", "insect", "inside", "inspire", "install", "intact",
-        "interest", "invest", "invite", "iron", "island", "isolate",
-    ]
+def generate_passphrase(words=6, separator="-", capitalize=False):
+    """Generate a passphrase from the EFF large wordlist (7776 words).
 
-    chosen = [secrets.choice(wordlist) for _ in range(words)]
+    Each word adds log2(7776) ~= 12.9 bits of entropy.
+    """
+    if words < 1:
+        raise ValueError("number of words must be at least 1")
+    chosen = [secrets.choice(WORDS) for _ in range(words)]
     if capitalize:
         chosen = [w.capitalize() for w in chosen]
 
     passphrase = separator.join(chosen)
-    entropy = words * math.log2(len(wordlist))
+    entropy = words * math.log2(len(WORDS))
     return passphrase, entropy
+
+
+def copy_to_clipboard(text):
+    """Copy text to the system clipboard. Returns True on success."""
+    import subprocess
+    if sys.platform == "win32":
+        commands = [["clip"]]
+    elif sys.platform == "darwin":
+        commands = [["pbcopy"]]
+    else:
+        commands = [["wl-copy"], ["xclip", "-selection", "clipboard"],
+                    ["xsel", "--clipboard", "--input"]]
+    for cmd in commands:
+        try:
+            subprocess.run(cmd, input=text.encode(), check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+        except (FileNotFoundError, subprocess.CalledProcessError):
+            continue
+    return False
 
 
 def cli_generate(args):
     """CLI password generation."""
-    print(f"\n{C.CYAN}{C.BOLD}  Password Generator{C.NC}\n")
+    quiet = args.quiet
+    if not quiet:
+        print(f"\n{C.CYAN}{C.BOLD}  Password Generator{C.NC}\n")
 
     count = args.count
+    results = []
 
     for i in range(count):
         if args.passphrase:
@@ -221,60 +190,53 @@ def cli_generate(args):
                 use_extended=args.extended,
             )
             entropy = calc_entropy(args.length, charset_size)
+        results.append(password)
 
-        rating, bits_str = entropy_rating(entropy)
+        if quiet:
+            print(password)
+            continue
 
+        label, color = entropy_rating(entropy)
         if count > 1:
             print(f"  {C.BOLD}[{i+1}]{C.NC} {C.GREEN}{password}{C.NC}")
         else:
             print(f"  {C.GREEN}{C.BOLD}{password}{C.NC}")
+        print(f"      Length: {len(password)} | Entropy: {entropy:.1f} bits"
+              f" | Strength: {color}{label}{C.NC}")
+        print()
 
-        if not args.quiet:
-            print(f"      Length: {len(password)} | Entropy: {entropy:.1f} bits | Strength: {rating}")
-            print()
-
-    # Copy to clipboard
-    if args.copy and count == 1:
-        try:
-            import subprocess
-            if sys.platform == "win32":
-                subprocess.run(["clip"], input=password.encode(), check=True)
-            elif sys.platform == "darwin":
-                subprocess.run(["pbcopy"], input=password.encode(), check=True)
-            else:
-                subprocess.run(["xclip", "-selection", "clipboard"],
-                             input=password.encode(), check=True)
-            print(f"  {C.CYAN}Copied to clipboard{C.NC}\n")
-        except (FileNotFoundError, subprocess.CalledProcessError):
-            pass
+    if args.copy:
+        if copy_to_clipboard("\n".join(results)):
+            if not quiet:
+                print(f"  {C.CYAN}Copied to clipboard{C.NC}\n")
+        else:
+            print("warning: could not copy to clipboard "
+                  "(no clipboard tool found)", file=sys.stderr)
 
 
 def gui_mode():
     """Launch GUI mode."""
     import tkinter as tk
-    from tkinter import ttk
+    from tkinter import messagebox, ttk
 
     def generate():
         try:
             length = int(length_var.get())
-        except ValueError:
-            length = 20
-
-        password, charset_size = generate_password(
-            length=length,
-            use_upper=upper_var.get(),
-            use_digits=digits_var.get(),
-            use_symbols=symbols_var.get(),
-            exclude_ambiguous=no_ambig_var.get(),
-        )
+            password, charset_size = generate_password(
+                length=length,
+                use_upper=upper_var.get(),
+                use_digits=digits_var.get(),
+                use_symbols=symbols_var.get(),
+                exclude_ambiguous=no_ambig_var.get(),
+            )
+        except ValueError as e:
+            messagebox.showerror("Invalid length", str(e))
+            return
         entropy = calc_entropy(length, charset_size)
-        rating_text, bits_str = entropy_rating(entropy)
-        # Strip ANSI codes for GUI
-        import re
-        rating_clean = re.sub(r'\033\[[^m]*m', '', rating_text)
+        label, _ = entropy_rating(entropy)
 
         result_var.set(password)
-        entropy_label.config(text=f"Entropy: {entropy:.1f} bits | {rating_clean}")
+        entropy_label.config(text=f"Entropy: {entropy:.1f} bits | {label}")
 
     def copy_clipboard():
         root.clipboard_clear()
@@ -283,14 +245,14 @@ def gui_mode():
     def generate_phrase():
         try:
             words = int(words_var.get())
-        except ValueError:
-            words = 5
-        passphrase, entropy = generate_passphrase(words=words, separator="-", capitalize=True)
+            passphrase, entropy = generate_passphrase(
+                words=words, separator="-", capitalize=True)
+        except ValueError as e:
+            messagebox.showerror("Invalid number of words", str(e))
+            return
         result_var.set(passphrase)
-        rating_text, _ = entropy_rating(entropy)
-        import re
-        rating_clean = re.sub(r'\033\[[^m]*m', '', rating_text)
-        entropy_label.config(text=f"Entropy: {entropy:.1f} bits | {rating_clean}")
+        label, _ = entropy_rating(entropy)
+        entropy_label.config(text=f"Entropy: {entropy:.1f} bits | {label}")
 
     root = tk.Tk()
     root.title("Password Generator - @Erothan-11")
@@ -321,7 +283,7 @@ def gui_mode():
 
     # Words for passphrase
     tk.Label(opts, text="Words:").grid(row=1, column=0, padx=5, pady=3, sticky="w")
-    words_var = tk.StringVar(value="5")
+    words_var = tk.StringVar(value="6")
     tk.Entry(opts, textvariable=words_var, width=6).grid(row=1, column=1, padx=5)
 
     # Buttons
@@ -357,7 +319,7 @@ Examples:
   python3 passgen.py                      # 20-char password
   python3 passgen.py -l 32               # 32-char password
   python3 passgen.py -l 16 -c 5          # 5 passwords of 16 chars
-  python3 passgen.py --passphrase -w 6   # 6-word passphrase
+  python3 passgen.py --passphrase        # 6-word passphrase (~77 bits)
   python3 passgen.py --copy              # Generate and copy to clipboard
   python3 passgen.py --gui               # Launch GUI
         """
@@ -378,8 +340,8 @@ Examples:
                        help="Include extended symbols (~`'\"/\\)")
     parser.add_argument("--passphrase", action="store_true",
                        help="Generate a passphrase instead")
-    parser.add_argument("-w", "--words", type=int, default=5,
-                       help="Number of words in passphrase (default: 5)")
+    parser.add_argument("-w", "--words", type=int, default=6,
+                       help="Number of words in passphrase (default: 6)")
     parser.add_argument("-s", "--separator", default="-",
                        help="Passphrase word separator (default: -)")
     parser.add_argument("--capitalize", action="store_true",
@@ -387,7 +349,8 @@ Examples:
     parser.add_argument("--copy", action="store_true",
                        help="Copy password to clipboard")
     parser.add_argument("-q", "--quiet", action="store_true",
-                       help="Only output the password, no extras")
+                       help="Print only the password(s), one per line, "
+                            "no header and no colors")
     parser.add_argument("--no-color", action="store_true",
                        help="Disable colored output")
     parser.add_argument("--gui", action="store_true",
@@ -395,7 +358,26 @@ Examples:
 
     args = parser.parse_args()
 
-    if args.no_color:
+    if args.count < 1:
+        parser.error("--count must be at least 1")
+    if args.passphrase:
+        if args.words < 1:
+            parser.error("--words must be at least 1")
+    elif not args.gui:
+        try:
+            generate_password(
+                length=args.length,
+                use_upper=not args.no_upper,
+                use_digits=not args.no_digits,
+                use_symbols=not args.no_symbols,
+                exclude_ambiguous=args.no_ambiguous,
+                use_extended=args.extended,
+            )
+        except ValueError as e:
+            parser.error(str(e))
+
+    if args.no_color or args.quiet or not sys.stdout.isatty() \
+            or os.environ.get("NO_COLOR"):
         C.disable()
 
     if args.gui:
